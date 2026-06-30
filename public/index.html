@@ -1,0 +1,332 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Free SEO Auditor – On-Page & Technical</title>
+<script src="https://cdn.sheetjs.com/xlsx-0.20.0/package/dist/xlsx.full.min.js"></script>
+<style>
+  :root {
+    --bg: #0f172a;
+    --card: #1e293b;
+    --accent: #38bdf8;
+    --text: #e2e8f0;
+    --muted: #94a3b8;
+    --good: #4ade80;
+    --bad: #f87171;
+  }
+  * { box-sizing: border-box; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    margin: 0;
+    padding: 40px 20px;
+  }
+  .container { max-width: 720px; margin: 0 auto; }
+  h1 { font-size: 1.6rem; margin-bottom: 4px; }
+  p.subtitle { color: var(--muted); margin-top: 0; margin-bottom: 24px; }
+  .input-row { display: flex; gap: 10px; }
+  input[type="url"] {
+    flex: 1;
+    padding: 12px 14px;
+    border-radius: 8px;
+    border: 1px solid #334155;
+    background: #0b1220;
+    color: var(--text);
+    font-size: 15px;
+  }
+  input[type="url"]:focus { outline: 2px solid var(--accent); }
+  button {
+    padding: 12px 20px;
+    border-radius: 8px;
+    border: none;
+    background: var(--accent);
+    color: #0b1220;
+    font-weight: 600;
+    font-size: 15px;
+    cursor: pointer;
+  }
+  button:disabled { opacity: 0.6; cursor: not-allowed; }
+  button:hover:not(:disabled) { filter: brightness(1.1); }
+  #status {
+    margin-top: 20px;
+    padding: 16px;
+    border-radius: 8px;
+    background: var(--card);
+    font-size: 14px;
+    line-height: 1.6;
+    display: none;
+  }
+  #status.visible { display: block; }
+  .log-line { color: var(--muted); }
+  .log-line.error { color: var(--bad); }
+  .log-line.success { color: var(--good); }
+  .scores { display: flex; gap: 16px; margin-top: 20px; }
+  .score-box {
+    flex: 1;
+    background: var(--card);
+    border-radius: 10px;
+    padding: 16px;
+    text-align: center;
+  }
+  .score-box .num { font-size: 2rem; font-weight: 700; }
+  .score-box .label { color: var(--muted); font-size: 0.85rem; margin-top: 4px; }
+  .issues-list {
+    margin-top: 16px;
+    background: var(--card);
+    border-radius: 10px;
+    padding: 16px;
+    max-height: 300px;
+    overflow-y: auto;
+  }
+  .issues-list h3 { margin-top: 0; font-size: 1rem; }
+  .issues-list ul { margin: 0; padding-left: 20px; }
+  .issues-list li { margin-bottom: 6px; font-size: 0.9rem; color: var(--muted); }
+  footer { margin-top: 30px; color: var(--muted); font-size: 0.8rem; }
+  code { background: #0b1220; padding: 2px 6px; border-radius: 4px; }
+</style>
+</head>
+<body>
+<div class="container">
+  <h1>🔍 Free SEO Auditor</h1>
+  <p class="subtitle">On-page &amp; technical SEO checks, with a downloadable Excel report. No sign-up, no paid APIs.</p>
+
+  <div class="input-row">
+    <input type="url" id="urlInput" placeholder="https://example.com" />
+    <button id="auditBtn">Run Audit</button>
+  </div>
+
+  <div id="status"></div>
+  <div id="scores" class="scores" style="display:none;"></div>
+  <div id="issuesPreview" class="issues-list" style="display:none;"></div>
+
+  <footer>
+    Reports are generated entirely in your browser from data fetched by the local proxy server. Nothing is stored.
+  </footer>
+</div>
+
+<script>
+const statusEl = document.getElementById('status');
+const scoresEl = document.getElementById('scores');
+const issuesEl = document.getElementById('issuesPreview');
+const btn = document.getElementById('auditBtn');
+const input = document.getElementById('urlInput');
+
+function log(msg, cls) {
+  statusEl.classList.add('visible');
+  const line = document.createElement('div');
+  line.className = 'log-line' + (cls ? ' ' + cls : '');
+  line.textContent = msg;
+  statusEl.appendChild(line);
+}
+
+function resetUI() {
+  statusEl.innerHTML = '';
+  statusEl.classList.remove('visible');
+  scoresEl.style.display = 'none';
+  scoresEl.innerHTML = '';
+  issuesEl.style.display = 'none';
+  issuesEl.innerHTML = '';
+}
+
+function calculateOnPageScore(titleI, descI, headI, imgI, thin, canonicalI) {
+  let penalty = 0;
+  if (titleI.length) penalty += 20;
+  if (descI.length) penalty += 15;
+  if (headI.length) penalty += 20;
+  if (imgI.length) penalty += 10;
+  if (thin.length) penalty += 15;
+  if (canonicalI.length) penalty += 10;
+  return Math.max(0, 100 - penalty);
+}
+
+function calculateTechnicalScore(issues) {
+  return Math.max(0, 100 - issues.length * 10);
+}
+
+btn.addEventListener('click', runAudit);
+input.addEventListener('keydown', (e) => { if (e.key === 'Enter') runAudit(); });
+
+async function runAudit() {
+  let url = input.value.trim();
+  if (!url) { alert('Please enter a URL'); return; }
+  if (!/^https?:\/\//i.test(url)) url = 'https://' + url;
+
+  resetUI();
+  btn.disabled = true;
+  log('Fetching page data...');
+
+  try {
+    const apiUrl = `${window.location.origin}/api/audit?url=${encodeURIComponent(url)}`;
+    const res = await fetch(apiUrl);
+    const data = await res.json();
+    if (!res.ok || data.error) throw new Error(data.error || `Server error: ${res.status}`);
+
+    log('Analyzing on-page factors...');
+
+    // ---------- ON-PAGE ANALYSIS ----------
+    const parser = new DOMParser();
+    const doc = parser.parseFromString(data.html, 'text/html');
+
+    const title = doc.querySelector('title')?.textContent?.trim() || '';
+    const titleLength = title.length;
+    const titleIssues = [];
+    if (!title) titleIssues.push('Missing title');
+    else if (titleLength < 30) titleIssues.push('Title too short (<30 chars)');
+    else if (titleLength > 60) titleIssues.push('Title too long (>60 chars)');
+
+    const metaDesc = doc.querySelector('meta[name="description"]')?.getAttribute('content') || '';
+    const descLength = metaDesc.length;
+    const descIssues = [];
+    if (!metaDesc) descIssues.push('Missing meta description');
+    else if (descLength < 70) descIssues.push('Description too short (<70 chars)');
+    else if (descLength > 160) descIssues.push('Description too long (>160 chars)');
+
+    const canonical = doc.querySelector('link[rel="canonical"]')?.getAttribute('href') || '';
+    const canonicalIssues = [];
+    if (!canonical) canonicalIssues.push('Missing canonical tag');
+    else if (canonical.replace(/\/$/, '') !== data.url.replace(/\/$/, '')) {
+      canonicalIssues.push('Canonical does not match actual URL');
+    }
+
+    const h1s = doc.querySelectorAll('h1');
+    const h2s = doc.querySelectorAll('h2');
+    const headingIssues = [];
+    if (h1s.length === 0) headingIssues.push('Missing H1 tag');
+    else if (h1s.length > 1) headingIssues.push('Multiple H1 tags');
+
+    const imgs = doc.querySelectorAll('img');
+    const imgsWithoutAlt = [...imgs].filter(img => !img.getAttribute('alt'));
+    const imgIssues = imgsWithoutAlt.length > 0 ? [`${imgsWithoutAlt.length} images missing alt text`] : [];
+
+    const bodyText = doc.body?.textContent || '';
+    const wordCount = bodyText.split(/\s+/).filter(Boolean).length;
+    const thinContent = wordCount < 300 ? ['Thin content (<300 words)'] : [];
+
+    const jsonld = doc.querySelectorAll('script[type="application/ld+json"]');
+    const schemaTypes = [...jsonld].map(s => {
+      try { return JSON.parse(s.textContent)?.['@type']; } catch { return 'invalid JSON-LD'; }
+    }).filter(Boolean);
+
+    const ogTitle = doc.querySelector('meta[property="og:title"]')?.getAttribute('content') || '';
+    const ogDesc = doc.querySelector('meta[property="og:description"]')?.getAttribute('content') || '';
+    const ogImage = doc.querySelector('meta[property="og:image"]')?.getAttribute('content') || '';
+
+    // ---------- TECHNICAL ANALYSIS ----------
+    const technical = [];
+    if (!data.url.startsWith('https://')) technical.push('Site not served over HTTPS');
+    if (data.status !== 200) technical.push(`HTTP status code ${data.status}`);
+
+    const headers = data.headers || {};
+    if (!headers['strict-transport-security']) technical.push('Missing HSTS header');
+    if (!headers['content-security-policy']) technical.push('Missing Content-Security-Policy');
+    if (!headers['x-frame-options'] && !headers['content-security-policy']?.includes('frame-ancestors')) {
+      technical.push('Missing clickjacking protection (X-Frame-Options or frame-ancestors)');
+    }
+    if (!headers['x-content-type-options']) technical.push('Missing X-Content-Type-Options');
+
+    const robots = data.robotsTxt;
+    if (!robots) technical.push('No robots.txt found');
+    else if (/Disallow:\s*\/\s*$/m.test(robots)) technical.push('robots.txt may disallow all crawling');
+
+    let sitemapNote = '';
+    if (!data.sitemapXml) technical.push('No XML sitemap found at /sitemap.xml or /sitemap_index.xml');
+    else {
+      const urlCount = (data.sitemapXml.match(/<loc>/g) || []).length;
+      sitemapNote = `Sitemap found with approx ${urlCount} URLs`;
+    }
+
+    let psiNote = '';
+    if (data.psi) {
+      const perf = Math.round((data.psi.lighthouseResult?.categories?.performance?.score || 0) * 100);
+      psiNote = `PageSpeed Performance Score: ${perf}/100`;
+    }
+
+    log('Generating Excel report...');
+
+    // ---------- BUILD EXCEL WORKBOOK ----------
+    const onPageScore = calculateOnPageScore(titleIssues, descIssues, headingIssues, imgIssues, thinContent, canonicalIssues);
+    const techScore = calculateTechnicalScore(technical);
+    const allFlatIssues = [...titleIssues, ...descIssues, ...canonicalIssues, ...headingIssues, ...imgIssues, ...thinContent, ...technical];
+
+    const wb = XLSX.utils.book_new();
+
+    const summaryData = [
+      ['SEO Audit Report'],
+      ['URL', data.url],
+      ['Date', new Date().toISOString().split('T')[0]],
+      [''],
+      ['On-Page Score', `${onPageScore}%`],
+      ['Technical Score', `${techScore}%`],
+      [''],
+      ['Top Issues'],
+      ...allFlatIssues.map(i => ['', i])
+    ];
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(summaryData), 'Summary');
+
+    const onPageRows = [
+      ['Factor', 'Value', 'Issues'],
+      ['Title', title, titleIssues.join(', ')],
+      ['Title Length', titleLength, ''],
+      ['Meta Description', metaDesc, descIssues.join(', ')],
+      ['Description Length', descLength, ''],
+      ['Canonical', canonical, canonicalIssues.join(', ')],
+      ['H1 Count', h1s.length, headingIssues.join(', ')],
+      ['H2 Count', h2s.length, ''],
+      ['Word Count', wordCount, thinContent.join(', ')],
+      ['Images Missing Alt', imgsWithoutAlt.length, imgIssues.join(', ')],
+      ['Schema Types', schemaTypes.join(', ') || 'None found', ''],
+      ['OG Title', ogTitle, ''],
+      ['OG Description', ogDesc, ''],
+      ['OG Image', ogImage, '']
+    ];
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(onPageRows), 'On-Page');
+
+    const techRows = [['Finding']];
+    technical.forEach(t => techRows.push([t]));
+    if (sitemapNote) techRows.push([sitemapNote]);
+    if (psiNote) techRows.push([psiNote]);
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(techRows), 'Technical');
+
+    const recRows = [['Priority', 'Category', 'Recommendation']];
+    [
+      ...titleIssues.map(i => ['High', 'On-Page', i]),
+      ...descIssues.map(i => ['Medium', 'On-Page', i]),
+      ...canonicalIssues.map(i => ['High', 'On-Page', i]),
+      ...headingIssues.map(i => ['High', 'On-Page', i]),
+      ...imgIssues.map(i => ['Medium', 'On-Page', i]),
+      ...thinContent.map(i => ['Medium', 'On-Page', i]),
+      ...technical.map(i => ['High', 'Technical', i])
+    ].forEach(r => recRows.push(r));
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(recRows), 'Recommendations');
+
+    const hostname = new URL(data.url).hostname;
+    XLSX.writeFile(wb, `seo-audit-${hostname}.xlsx`);
+
+    log('✅ Audit complete! Excel report downloaded.', 'success');
+
+    // On-screen quick summary
+    scoresEl.style.display = 'flex';
+    scoresEl.innerHTML = `
+      <div class="score-box"><div class="num" style="color:${onPageScore >= 70 ? 'var(--good)' : 'var(--bad)'}">${onPageScore}%</div><div class="label">On-Page Score</div></div>
+      <div class="score-box"><div class="num" style="color:${techScore >= 70 ? 'var(--good)' : 'var(--bad)'}">${techScore}%</div><div class="label">Technical Score</div></div>
+    `;
+
+    if (allFlatIssues.length) {
+      issuesEl.style.display = 'block';
+      issuesEl.innerHTML = `<h3>Issues found (${allFlatIssues.length})</h3><ul>${allFlatIssues.map(i => `<li>${i}</li>`).join('')}</ul>`;
+    } else {
+      issuesEl.style.display = 'block';
+      issuesEl.innerHTML = `<h3>No major issues found 🎉</h3>`;
+    }
+
+  } catch (err) {
+    log(`❌ Error: ${err.message}`, 'error');
+  } finally {
+    btn.disabled = false;
+  }
+}
+</script>
+</body>
+</html>
